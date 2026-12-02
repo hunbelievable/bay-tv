@@ -1,0 +1,48 @@
+# bay-tv settings: the documented defaults. Put this machine's values in
+# config.toml beside this file (git-ignored); only the keys you set there replace
+# these. GSPRO_TV_CONFIG=<file> names a different override file (tests use it).
+# `python tv_config.py` shows what is in effect.
+
+[server]
+# The port the picture is served on. bay-capture's dashboard reads the same number
+# from its own [ports] tv, to build the video address, so keep the two equal.
+port = 7482
+
+[scoreboard]
+# The dashboard pages (bay-scoreboard's [server] port), the one other page allowed to
+# call this service.
+port = 7485
+
+[paths]
+# ffmpeg, with ddagrab and a hardware H.264 encoder (see [tv]). Uneekor VIEW ships a
+# suitable build at C:\Uneekor\VIEW\ffmpeg.exe. A bare name is left for PATH to find.
+ffmpeg = 'ffmpeg'
+
+[screen]
+# GSPro's monitor is found by its size (monitor numbers reshuffle between boots),
+# so it must be the only monitor at this size.
+gspro_size = [2880, 2160]
+# GSPro's window title, for the CPU fallback (gdigrab grabs a window, not a monitor).
+gspro_window_title = "GSPro"
+
+[tv]
+# The GPU feed: GSPro's screen captured and encoded on the GPU.
+fps = 60             # 15 was too choppy to follow a ball in flight
+bitrate = "16M"
+gop = 15             # frames per fragment; latency is one GOP (0.25 s at 60 fps)
+level = "5.2"        # H.264 level; 2880x2160 at 60 fps needs 5.2
+# Must describe what the encoder produces (profile High, level 5.2 here). Pages read
+# it from /info, so it only needs setting here.
+codec = 'video/mp4; codecs="avc1.640034"'
+# Encoder and its low-latency flags. NVIDIA (NVENC) shown; for AMD try
+# ["-c:v", "h264_amf", "-usage", "ultralowlatency"], for Intel
+# ["-c:v", "h264_qsv", "-preset", "veryfast"].
+encoder_args = ["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll",
+                "-zerolatency", "1", "-delay", "0", "-rc", "cbr"]
+# DXGI output to capture: "auto" finds the screen at [screen] gspro_size.
+output_index = "auto"
+# CPU fallback (gdigrab -> MJPEG), for a browser that cannot play the GPU feed.
+fallback_fps = 15
+fallback_scale = "1440:-2"      # width; -2 keeps GSPro's shape (4:3 or 16:9)
+# Seconds to keep capturing after the last viewer leaves.
+grace = 5.0
