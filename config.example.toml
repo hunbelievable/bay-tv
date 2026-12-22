@@ -19,8 +19,8 @@ port = 7485
 ffmpeg = 'ffmpeg'
 
 [screen]
-# GSPro's monitor is found by its size (monitor numbers reshuffle between boots),
-# so it must be the only monitor at this size.
+# GSPro's usual size, given to pages before its window is seen. The screen to show is found from
+# where GSPro's window is, not from this.
 gspro_size = [2880, 2160]
 # GSPro's window title, for the CPU fallback (gdigrab grabs a window, not a monitor).
 gspro_window_title = "GSPro"
@@ -39,7 +39,7 @@ codec = 'video/mp4; codecs="avc1.640034"'
 # ["-c:v", "h264_qsv", "-preset", "veryfast"].
 encoder_args = ["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll",
                 "-zerolatency", "1", "-delay", "0", "-rc", "cbr"]
-# DXGI output to capture: "auto" finds the screen at [screen] gspro_size.
+# DXGI output to capture: "auto" finds the screen GSPro's window is on.
 output_index = "auto"
 # CPU fallback (gdigrab -> MJPEG), for a browser that cannot play the GPU feed.
 fallback_fps = 15

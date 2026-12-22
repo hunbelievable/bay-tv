@@ -33,6 +33,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import tv_config as cfg
+import dxgi_outputs
 import gspro_window
 import webguard
 
@@ -140,12 +141,9 @@ _probe_note = {"last": None}      # what the last resolve decided, for /health
 
 
 def wanted_size():
-    """The size of the screen to capture: GSPro's window as it is now (it runs at 4:3 for play
-    and 16:9 for recording), else [screen] gspro_size."""
-    try:
-        w = gspro_window.find()
-    except Exception:
-        w = None
+    """The size of GSPro's screen: its window as it is now (it can run at 4:3 or 16:9), else
+    [screen] gspro_size."""
+    w = gspro_window_now()
     return (w["width"], w["height"]) if w else GSPRO_SCREEN
 
 
@@ -164,36 +162,54 @@ def probe_output(idx):
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
-def resolve_output():
-    """DXGI output index of the GSPro screen, or None when there is none to be found.
+def gspro_window_now():
+    """GSPro's window (gspro_window.find), or None. Never raises."""
+    try:
+        return gspro_window.find()
+    except Exception:
+        return None
 
-    DXGI's numbering is NOT stable: it differs from mss's and Windows' screen numbers, and
-    it shifts when a screen or projector wakes, sleeps or is plugged in (2026-11-18: index 1
-    was GSPro's projector at startup and the floor projector two minutes later). So it is
-    checked every time ffmpeg is about to start, never trusted from an earlier look: the
-    last answer first (one probe), then every output. Never a guess: with no output at the
-    wanted size nothing is streamed, rather than some other screen.
+
+def resolve_output():
+    """DXGI output index of the screen GSPro's window is on, or None when there is none.
+
+    Matched by position, not size: the centre of GSPro's window must lie on the output's desktop
+    rectangle (dxgi_outputs). Two screens can share a size, and then the wrong one would be shown. DXGI's
+    numbering shifts when a screen wakes, sleeps or is plugged in, so this is worked out every
+    time ffmpeg is about to start, never trusted from an earlier look. The index is then probed
+    (~2 s) to confirm that ddagrab numbers it the same way and that it is the window's size.
+    Never a guess: with no window, no screen under it, or a size mismatch, nothing is streamed.
     tv.output_index in config names one and skips all this."""
     global _gspro_output_idx
     fixed = cfg.get("tv.output_index")
     if fixed != "auto":
         _gspro_output_idx = int(fixed)
         return _gspro_output_idx
-    want = wanted_size()
-    if _gspro_output_idx is not None and probe_output(_gspro_output_idx) == want:
-        _probe_note["last"] = "output %d is %dx%d" % (_gspro_output_idx, *want)
-        return _gspro_output_idx
-    for idx in range(8):
-        size = probe_output(idx)
-        if size == "end":
-            break
-        if size == want:
-            _gspro_output_idx = idx
-            _probe_note["last"] = "output %d is %dx%d" % (idx, *want)
-            return idx
-    _gspro_output_idx = None
-    _probe_note["last"] = "no output is %dx%d" % want
-    return None
+    win = gspro_window_now()
+    if not win:
+        _gspro_output_idx = None
+        _probe_note["last"] = "GSPro has no window"
+        return None
+    want = (win["width"], win["height"])
+    try:
+        screens = dxgi_outputs.outputs()
+    except OSError as e:
+        _gspro_output_idx = None
+        _probe_note["last"] = "could not list the screens: %s" % e
+        return None
+    idx = dxgi_outputs.output_holding(screens, win)
+    if idx is None:
+        _gspro_output_idx = None
+        _probe_note["last"] = "GSPro's window is on no single screen"
+        return None
+    size = probe_output(idx)
+    if size != want:
+        _gspro_output_idx = None
+        _probe_note["last"] = "output %d is %s, GSPro's window is %dx%d" % (idx, size, *want)
+        return None
+    _gspro_output_idx = idx
+    _probe_note["last"] = "output %d is %dx%d" % (idx, *want)
+    return idx
 
 
 def _read_exact(stream, n):
