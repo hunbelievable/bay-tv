@@ -41,13 +41,13 @@ appears on the TV. Keep the GSPro screen clear.
 `config.toml` (git-ignored). Needs an ffmpeg with `ddagrab` and a hardware H.264 encoder
 (Uneekor VIEW ships one at `C:\Uneekor\VIEW\ffmpeg.exe`).
 
-The GSPro screen is found by the size of GSPro's window as it is right now (4:3 for play, 16:9 for
-recording; `[screen] gspro_size` when GSPro is not running), as the DXGI output with that size.
+The GSPro screen is the one GSPro's window is on right now, matched by position, so a second screen of
+the same size is never shown by mistake. GSPro must be running and fill its screen.
 DXGI's output numbers are **not stable**: they shift when a screen or projector wakes, sleeps or is
 plugged in, so the output is re-checked every time ffmpeg is about to start, never trusted from an
-earlier look. With no output at that size nothing is streamed (never some other screen), and
-`/health` says why (`output_note`). Known limit: two screens of the same size (GSPro at 16:9 beside
-two 4K TVs) cannot be told apart by size; the first is used.
+earlier look. When GSPro's screen cannot be told for certain, nothing is streamed (never some other
+screen), and `/health` says why (`output_note`). Only screens on the first graphics adapter are looked at;
+`[tv] output_index` names one by hand.
 
 ## Network
 

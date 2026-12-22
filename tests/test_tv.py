@@ -50,49 +50,76 @@ class Boxes(unittest.TestCase):
 
 
 class OutputResolution(unittest.TestCase):
-    """DXGI's output numbering shifts when a screen wakes or sleeps (index 1 was GSPro's projector
-    at startup and the floor projector two minutes later), so the index is re-checked at every
-    ffmpeg start and a wrong screen is never streamed."""
+    """DXGI's output numbering shifts when a screen wakes or sleeps, and two screens can share a
+    size. So the screen is found by GSPro's window position, re-checked at every ffmpeg start,
+    and a wrong or unknown screen is never streamed."""
+
+    # Three screens: the primary (index 0) at x=0, GSPro's 4K at x=-3840 (index 1),
+    # and a 1080p projector (index 2). Desktop rectangles, physical pixels.
+    SCREENS = [
+        {"index": 0, "left": 0, "top": 0, "width": 3840, "height": 2160, "attached": True},
+        {"index": 1, "left": -3840, "top": 0, "width": 3840, "height": 2160, "attached": True},
+        {"index": 2, "left": 3840, "top": 0, "width": 1920, "height": 1080, "attached": True},
+    ]
+    WINDOW = {"left": -3840, "top": 0, "width": 3840, "height": 2160}
 
     def setUp(self):
-        self._probe, self._wanted, self._idx = tv_server.probe_output, tv_server.wanted_size, tv_server._gspro_output_idx
-        tv_server.wanted_size = lambda: (2880, 2160)
+        self._probe, self._window, self._outputs = tv_server.probe_output, tv_server.gspro_window_now, tv_server.dxgi_outputs.outputs
+        self._idx = tv_server._gspro_output_idx
         self.calls = []
+        self.sizes = {}
+        tv_server.probe_output = self.probe
+        tv_server.gspro_window_now = lambda: dict(self.window)
+        tv_server.dxgi_outputs.outputs = lambda: [dict(s) for s in self.SCREENS]
+        self.window = dict(self.WINDOW)
 
     def tearDown(self):
-        tv_server.probe_output, tv_server.wanted_size = self._probe, self._wanted
+        tv_server.probe_output, tv_server.gspro_window_now = self._probe, self._window
+        tv_server.dxgi_outputs.outputs = self._outputs
         tv_server._gspro_output_idx = self._idx
 
-    def screens(self, sizes):
-        def probe(i):
-            self.calls.append(i)
-            return sizes[i] if i < len(sizes) else "end"
-        tv_server.probe_output = probe
+    def probe(self, idx):
+        self.calls.append(idx)
+        return self.sizes.get(idx, (3840, 2160))
 
-    def test_the_cached_output_is_trusted_only_after_one_probe(self):
-        self.screens([(3840, 2160), (2880, 2160), (1920, 1080)])
-        tv_server._gspro_output_idx = 1
+    def test_picks_the_screen_the_window_is_on_not_the_first_of_the_same_size(self):
+        self.sizes = {0: (3840, 2160), 1: (3840, 2160)}
         self.assertEqual(tv_server.resolve_output(), 1)
-        self.assertEqual(self.calls, [1])
+        self.assertEqual(self.calls, [1])                       # index 0 is never probed or chosen
+        self.assertEqual(tv_server._probe_note["last"], "output 1 is 3840x2160")
 
-    def test_a_stale_index_is_replaced_by_the_one_that_matches_now(self):
-        self.screens([(3840, 2160), (1920, 1080), (2880, 2160), (3840, 2160)])   # the order shifted
-        tv_server._gspro_output_idx = 1
-        self.assertEqual(tv_server.resolve_output(), 2)
-        self.assertEqual(tv_server._gspro_output_idx, 2)
-
-    def test_no_screen_at_the_size_is_none_never_a_guess(self):
-        self.screens([(3840, 2160), (1920, 1080)])
-        tv_server._gspro_output_idx = 0
+    def test_a_window_on_no_screen_streams_nothing(self):
+        self.window = {"left": 20000, "top": 0, "width": 3840, "height": 2160}
         self.assertIsNone(tv_server.resolve_output())
         self.assertIsNone(tv_server._gspro_output_idx)
-        self.assertIn("no output is 2880x2160", tv_server._probe_note["last"])
+        self.assertEqual(self.calls, [])
+        self.assertIn("no single screen", tv_server._probe_note["last"])
 
-    def test_the_scan_stops_at_the_end_of_the_outputs(self):
-        self.screens([(1920, 1080)])
-        tv_server._gspro_output_idx = None
-        tv_server.resolve_output()
-        self.assertEqual(self.calls, [0, 1])
+    def test_no_gspro_window_streams_nothing(self):
+        tv_server.gspro_window_now = lambda: None
+        self.assertIsNone(tv_server.resolve_output())
+        self.assertIn("no window", tv_server._probe_note["last"])
+
+    def test_ffmpeg_numbering_that_disagrees_on_size_streams_nothing(self):
+        self.sizes = {1: (1920, 1080)}
+        self.assertIsNone(tv_server.resolve_output())
+        self.assertIsNone(tv_server._gspro_output_idx)
+        self.assertIn("output 1 is (1920, 1080)", tv_server._probe_note["last"])
+
+    def test_unreadable_dxgi_streams_nothing(self):
+        def broken():
+            raise OSError("CreateDXGIFactory1 failed")
+        tv_server.dxgi_outputs.outputs = broken
+        self.assertIsNone(tv_server.resolve_output())
+        self.assertIn("could not list the screens", tv_server._probe_note["last"])
+
+    def test_a_shifted_order_follows_the_window_not_the_old_index(self):
+        tv_server._gspro_output_idx = 0                         # last time it was 0
+        moved = [dict(self.SCREENS[2], index=0), dict(self.SCREENS[1], index=1), dict(self.SCREENS[0], index=2)]
+        tv_server.dxgi_outputs.outputs = lambda: moved
+        self.sizes = {1: (3840, 2160)}
+        self.assertEqual(tv_server.resolve_output(), 1)
+        self.assertEqual(tv_server._gspro_output_idx, 1)
 
 
 class Http(unittest.TestCase):
